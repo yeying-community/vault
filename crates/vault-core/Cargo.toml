@@ -1,0 +1,16 @@
+[package]
+name = "yeying-vault-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+aes-gcm.workspace = true
+base64.workspace = true
+chrono.workspace = true
+rand_core.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+zeroize.workspace = true

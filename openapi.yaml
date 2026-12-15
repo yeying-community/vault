@@ -1,0 +1,664 @@
+openapi: 3.1.0
+info:
+  title: YeYing Vault API
+  version: 0.1.0
+  description: |
+    YeYing Vault 是独立的端到端加密保险库后端。服务只存储客户端密文，
+    并提供设备签名、同步游标、分享密钥信封和恢复密钥信封。
+
+    受保护接口需要 Bearer JWT。生产环境还可以要求每个请求携带
+    X-Vault-Device-Id、X-Vault-Timestamp、X-Vault-Nonce、X-Vault-Signature。
+servers:
+  - url: http://127.0.0.1:8200
+    description: Local development
+security:
+  - bearerAuth: []
+tags:
+  - name: Health
+  - name: Devices
+  - name: Vaults
+  - name: Items
+  - name: Shares
+  - name: Recovery
+paths:
+  /health/live:
+    get:
+      tags: [Health]
+      security: []
+      summary: Liveness check
+      responses:
+        '200':
+          description: Process is alive
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthEnvelope' }
+  /health/ready:
+    get:
+      tags: [Health]
+      security: []
+      summary: Readiness check
+      responses:
+        '200':
+          description: PostgreSQL is reachable
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthEnvelope' }
+        '503':
+          description: Database is unavailable
+  /api/v1/public/devices:
+    get:
+      tags: [Devices]
+      summary: List devices for the current subject
+      responses:
+        '200':
+          description: Device list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceListEnvelope'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Devices]
+      summary: Register an Ed25519 device public key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateDeviceRequest' }
+      responses:
+        '200':
+          description: Device created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceEnvelope' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /api/v1/public/devices/{deviceId}:
+    delete:
+      tags: [Devices]
+      summary: Revoke a device
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: Device revoked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValueEnvelope' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/public/vaults:
+    get:
+      tags: [Vaults]
+      summary: List owned and accepted shared vaults
+      responses:
+        '200':
+          description: Vault list
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VaultListEnvelope' }
+    post:
+      tags: [Vaults]
+      summary: Create a vault with client-encrypted name
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateVaultRequest' }
+      responses:
+        '200':
+          description: Vault created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VaultEnvelope' }
+  /api/v1/public/vaults/{vaultId}:
+    get:
+      tags: [Vaults]
+      summary: Read vault metadata
+      parameters:
+        - $ref: '#/components/parameters/VaultId'
+      responses:
+        '200':
+          description: Vault metadata
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VaultEnvelope' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Vaults]
+      summary: Soft-delete a vault (owner only)
+      parameters:
+        - $ref: '#/components/parameters/VaultId'
+      responses:
+        '200':
+          description: Vault deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValueEnvelope' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/public/vaults/{vaultId}/items/{itemId}:
+    get:
+      tags: [Items]
+      summary: Read an encrypted item
+      parameters:
+        - $ref: '#/components/parameters/VaultId'
+        - $ref: '#/components/parameters/ItemId'
+      responses:
+        '200':
+          description: Encrypted item
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VaultItemEnvelope' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Items]
+      summary: Create or update an encrypted item
+      parameters:
+        - $ref: '#/components/parameters/VaultId'
+        - $ref: '#/components/parameters/ItemId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PutItemRequest' }
+      responses:
+        '200':
+          description: Item written
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VaultItemEnvelope' }
+        '409':
+          description: Revision conflict
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    delete:
+      tags: [Items]
+      summary: Delete an item and create a sync tombstone
+      parameters:
+        - $ref: '#/components/parameters/VaultId'
+        - $ref: '#/components/parameters/ItemId'
+        - name: expectedRevision
+          in: query
+          required: false
+          schema: { type: integer, format: int64, minimum: 0 }
+      responses:
+        '200':
+          description: Tombstone returned
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VaultItemEnvelope' }
+  /api/v1/public/vaults/{vaultId}/changes:
+    get:
+      tags: [Items]
+      summary: Pull incremental changes
+      parameters:
+        - $ref: '#/components/parameters/VaultId'
+        - name: since
+          in: query
+          required: false
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, format: int64, minimum: 1, maximum: 5000 }
+      responses:
+        '200':
+          description: Change page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangePageEnvelope' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/public/vaults/{vaultId}/export:
+    get:
+      tags: [Items]
+      summary: Export the encrypted vault bundle for client-side migration or Passkey import/export
+      parameters:
+        - $ref: '#/components/parameters/VaultId'
+      responses:
+        '200':
+          description: Encrypted export bundle
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VaultExportEnvelope' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/public/vaults/{vaultId}/rotations:
+    post:
+      tags: [Vaults]
+      summary: Advance the vault key epoch and rewrap share/recovery envelopes
+      parameters:
+        - $ref: '#/components/parameters/VaultId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KeyRotationRequest' }
+      responses:
+        '200':
+          description: Vault key epoch advanced
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VaultEnvelope' }
+        '400':
+          description: Missing share/recovery envelope or invalid key epoch
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+  /api/v1/public/vaults/{vaultId}/shares:
+    get:
+      tags: [Shares]
+      summary: List shares of a vault (owner only)
+      parameters:
+        - $ref: '#/components/parameters/VaultId'
+      responses:
+        '200':
+          description: Share list
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShareListEnvelope' }
+    post:
+      tags: [Shares]
+      summary: Create a share key envelope
+      parameters:
+        - $ref: '#/components/parameters/VaultId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateShareRequest' }
+      responses:
+        '200':
+          description: Share created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShareEnvelope' }
+        '409':
+          description: Share already exists for recipient
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+  /api/v1/public/vaults/{vaultId}/shares/{shareId}:
+    delete:
+      tags: [Shares]
+      summary: Revoke a share (owner only)
+      parameters:
+        - $ref: '#/components/parameters/VaultId'
+        - $ref: '#/components/parameters/ShareId'
+      responses:
+        '200':
+          description: Share revoked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShareEnvelope' }
+  /api/v1/public/shares:
+    get:
+      tags: [Shares]
+      summary: List shares received by the current subject
+      responses:
+        '200':
+          description: Received shares
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShareListEnvelope' }
+  /api/v1/public/shares/{shareId}:
+    get:
+      tags: [Shares]
+      summary: Read a share visible to the current subject
+      parameters:
+        - $ref: '#/components/parameters/ShareId'
+      responses:
+        '200':
+          description: Share
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShareEnvelope' }
+  /api/v1/public/shares/{shareId}/acceptances:
+    post:
+      tags: [Shares]
+      summary: Accept a pending share
+      parameters:
+        - $ref: '#/components/parameters/ShareId'
+      responses:
+        '200':
+          description: Share activated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShareEnvelope' }
+  /api/v1/public/vaults/{vaultId}/recovery:
+    get:
+      tags: [Recovery]
+      summary: Read the recovery key envelope (owner only)
+      parameters:
+        - $ref: '#/components/parameters/VaultId'
+      responses:
+        '200':
+          description: Recovery envelope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryEnvelopeEnvelope' }
+    put:
+      tags: [Recovery]
+      summary: Write or update the recovery key envelope (owner only)
+      parameters:
+        - $ref: '#/components/parameters/VaultId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PutRecoveryRequest' }
+      responses:
+        '200':
+          description: Recovery envelope written
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RecoveryEnvelopeEnvelope' }
+    delete:
+      tags: [Recovery]
+      summary: Delete the recovery key envelope (owner only)
+      parameters:
+        - $ref: '#/components/parameters/VaultId'
+      responses:
+        '200':
+          description: Recovery envelope deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValueEnvelope' }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    VaultId:
+      name: vaultId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ItemId:
+      name: itemId
+      in: path
+      required: true
+      schema: { type: string, maxLength: 128 }
+    ShareId:
+      name: shareId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Unauthorized:
+      description: Missing or invalid access token / device proof
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    NotFound:
+      description: Resource not found or not visible to the caller
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+  schemas:
+    HealthEnvelope:
+      type: object
+      required: [status, service, version]
+      properties:
+        status: { type: string, example: ok }
+        service: { type: string, example: yeying-vault }
+        version: { type: string, example: 0.1.0 }
+    ErrorEnvelope:
+      type: object
+      required: [code, message, request_id, timestamp]
+      properties:
+        code:
+          type: string
+          enum: [INVALID_ARGUMENT, UNAUTHORIZED, FORBIDDEN, NOT_FOUND, CONFLICT, TOO_MANY_REQUESTS, INTERNAL_ERROR, SERVICE_UNAVAILABLE]
+        message: { type: string }
+        request_id: { type: string }
+        data: {}
+        timestamp: { type: integer, format: int64 }
+    ValueEnvelope:
+      type: object
+      properties:
+        code: { type: string, example: OK }
+        message: { type: string, example: ok }
+        data: {}
+        timestamp: { type: integer, format: int64 }
+    Device:
+      type: object
+      required: [deviceId, subject, name, platform, publicKey, publicKeyAlgorithm, createdAt]
+      properties:
+        deviceId: { type: string, format: uuid }
+        subject: { type: string }
+        name: { type: string }
+        platform: { type: string }
+        publicKey: { type: string, description: URL-safe base64 Ed25519 public key }
+        publicKeyAlgorithm: { type: string, enum: [ed25519] }
+        createdAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time, nullable: true }
+        revokedAt: { type: string, format: date-time, nullable: true }
+    DeviceEnvelope:
+      type: object
+      properties:
+        code: { type: string, example: OK }
+        message: { type: string }
+        data: { $ref: '#/components/schemas/Device' }
+        timestamp: { type: integer, format: int64 }
+    DeviceListEnvelope:
+      type: object
+      properties:
+        code: { type: string, example: OK }
+        message: { type: string }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Device' }
+        timestamp: { type: integer, format: int64 }
+    CreateDeviceRequest:
+      type: object
+      required: [name, platform, publicKey]
+      properties:
+        name: { type: string, maxLength: 128 }
+        platform: { type: string, maxLength: 64 }
+        publicKey: { type: string, description: URL-safe base64 32-byte Ed25519 key }
+        publicKeyAlgorithm: { type: string, enum: [ed25519], default: ed25519 }
+    Vault:
+      type: object
+      required: [vaultId, ownerSubject, nameCiphertext, nameNonce, nameAad, access, createdAt, updatedAt]
+      properties:
+        vaultId: { type: string, format: uuid }
+        ownerSubject: { type: string }
+        nameCiphertext: { type: string }
+        nameNonce: { type: string }
+        nameAad: { type: string }
+        access: { type: string, enum: [owner, read, write] }
+        keyEpoch: { type: integer, format: int64, minimum: 1 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    VaultEnvelope:
+      type: object
+      properties:
+        code: { type: string, example: OK }
+        message: { type: string }
+        data: { $ref: '#/components/schemas/Vault' }
+        timestamp: { type: integer, format: int64 }
+    VaultListEnvelope:
+      type: object
+      properties:
+        code: { type: string, example: OK }
+        message: { type: string }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Vault' }
+        timestamp: { type: integer, format: int64 }
+    CreateVaultRequest:
+      type: object
+      required: [nameCiphertext, nameNonce]
+      properties:
+        nameCiphertext: { type: string }
+        nameNonce: { type: string }
+        nameAad: { type: string, default: '' }
+    VaultItem:
+      type: object
+      required: [itemId, itemType, revision, serverSeq, deleted, createdAt, updatedAt]
+      properties:
+        itemId: { type: string }
+        itemType: { type: string }
+        ciphertext: { type: string, nullable: true }
+        nonce: { type: string, nullable: true }
+        aad: { type: string, nullable: true }
+        revision: { type: integer, format: int64 }
+        serverSeq: { type: integer, format: int64 }
+        keyEpoch: { type: integer, format: int64, minimum: 1 }
+        deleted: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    VaultItemEnvelope:
+      type: object
+      properties:
+        code: { type: string, example: OK }
+        message: { type: string }
+        data: { $ref: '#/components/schemas/VaultItem' }
+        timestamp: { type: integer, format: int64 }
+    PutItemRequest:
+      type: object
+      required: [itemType, ciphertext, nonce]
+      properties:
+        itemType: { type: string, maxLength: 64 }
+        ciphertext: { type: string }
+        nonce: { type: string }
+        aad: { type: string, default: '' }
+        expectedRevision: { type: integer, format: int64, minimum: 0, default: 0 }
+    ChangePage:
+      type: object
+      required: [changes, nextCursor, hasMore]
+      properties:
+        changes:
+          type: array
+          items: { $ref: '#/components/schemas/VaultItem' }
+        nextCursor: { type: integer, format: int64 }
+        hasMore: { type: boolean }
+    ChangePageEnvelope:
+      type: object
+      properties:
+        code: { type: string, example: OK }
+        message: { type: string }
+        data: { $ref: '#/components/schemas/ChangePage' }
+        timestamp: { type: integer, format: int64 }
+    VaultExport:
+      type: object
+      required: [formatVersion, exportedAt, vault, items]
+      properties:
+        formatVersion: { type: integer, example: 1 }
+        exportedAt: { type: string, format: date-time }
+        vault: { $ref: '#/components/schemas/Vault' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/VaultItem' }
+    VaultExportEnvelope:
+      type: object
+      properties:
+        code: { type: string, example: OK }
+        message: { type: string }
+        data: { $ref: '#/components/schemas/VaultExport' }
+        timestamp: { type: integer, format: int64 }
+    KeyRotationRequest:
+      type: object
+      required: [keyEpoch, shares]
+      properties:
+        keyEpoch: { type: integer, format: int64, minimum: 2 }
+        shares:
+          type: array
+          items: { $ref: '#/components/schemas/ShareKeyEnvelope' }
+        recoveryEnvelope: { $ref: '#/components/schemas/RecoveryKeyEnvelopeInput' }
+    ShareKeyEnvelope:
+      type: object
+      required: [shareId, envelopeCiphertext, envelopeNonce]
+      properties:
+        shareId: { type: string, format: uuid }
+        envelopeCiphertext: { type: string }
+        envelopeNonce: { type: string }
+        envelopeAad: { type: string, default: '' }
+    RecoveryKeyEnvelopeInput:
+      type: object
+      required: [envelopeCiphertext, envelopeNonce]
+      properties:
+        envelopeCiphertext: { type: string }
+        envelopeNonce: { type: string }
+        envelopeAad: { type: string, default: '' }
+    VaultShare:
+      type: object
+      required: [shareId, vaultId, ownerSubject, recipientSubject, permission, status, envelopeCiphertext, envelopeNonce, envelopeAad, createdAt, updatedAt]
+      properties:
+        shareId: { type: string, format: uuid }
+        vaultId: { type: string, format: uuid }
+        ownerSubject: { type: string }
+        recipientSubject: { type: string }
+        permission: { type: string, enum: [read, write] }
+        status: { type: string, enum: [pending, active, revoked] }
+        keyEpoch: { type: integer, format: int64, minimum: 1 }
+        envelopeCiphertext: { type: string }
+        envelopeNonce: { type: string }
+        envelopeAad: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        acceptedAt: { type: string, format: date-time, nullable: true }
+        revokedAt: { type: string, format: date-time, nullable: true }
+    ShareEnvelope:
+      type: object
+      properties:
+        code: { type: string, example: OK }
+        message: { type: string }
+        data: { $ref: '#/components/schemas/VaultShare' }
+        timestamp: { type: integer, format: int64 }
+    ShareListEnvelope:
+      type: object
+      properties:
+        code: { type: string, example: OK }
+        message: { type: string }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/VaultShare' }
+        timestamp: { type: integer, format: int64 }
+    CreateShareRequest:
+      type: object
+      required: [recipientSubject, permission, envelopeCiphertext, envelopeNonce]
+      properties:
+        recipientSubject: { type: string, maxLength: 128 }
+        permission: { type: string, enum: [read, write] }
+        envelopeCiphertext: { type: string }
+        envelopeNonce: { type: string }
+        envelopeAad: { type: string, default: '' }
+    RecoveryEnvelope:
+      type: object
+      required: [recoveryId, vaultId, ownerSubject, envelopeCiphertext, envelopeNonce, envelopeAad, createdAt, updatedAt]
+      properties:
+        recoveryId: { type: string, format: uuid }
+        vaultId: { type: string, format: uuid }
+        ownerSubject: { type: string }
+        keyEpoch: { type: integer, format: int64, minimum: 1 }
+        envelopeCiphertext: { type: string }
+        envelopeNonce: { type: string }
+        envelopeAad: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    RecoveryEnvelopeEnvelope:
+      type: object
+      properties:
+        code: { type: string, example: OK }
+        message: { type: string }
+        data: { $ref: '#/components/schemas/RecoveryEnvelope' }
+        timestamp: { type: integer, format: int64 }
+    PutRecoveryRequest:
+      type: object
+      required: [envelopeCiphertext, envelopeNonce]
+      properties:
+        envelopeCiphertext: { type: string }
+        envelopeNonce: { type: string }
+        envelopeAad: { type: string, default: '' }

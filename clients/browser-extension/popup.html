@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>YeYing Vault</title>
+    <style>
+      body { width: 380px; margin: 0; font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #172033; background: #f5f7fb; }
+      main { padding: 14px; }
+      h1 { font-size: 16px; margin: 0 0 10px; }
+      label { display: block; margin: 8px 0 4px; color: #5b667a; }
+      input { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #ccd5e3; border-radius: 7px; }
+      button { margin-top: 8px; padding: 8px 10px; border: 0; border-radius: 7px; background: #315efb; color: white; cursor: pointer; }
+      button.secondary { background: #e7ecf7; color: #26334f; }
+      button.danger { background: #d64545; }
+      .row { display: flex; gap: 8px; }
+      .row > * { flex: 1; }
+      .card { background: white; border: 1px solid #e3e8f2; border-radius: 10px; padding: 10px; margin-top: 10px; }
+      .item { border-top: 1px solid #edf0f6; padding: 8px 0; }
+      .item:first-child { border-top: 0; }
+      .muted { color: #6b7688; font-size: 12px; }
+      #status { min-height: 18px; margin-top: 8px; color: #315efb; }
+      #items { max-height: 220px; overflow: auto; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>YeYing Vault</h1>
+      <label>Vault API</label>
+      <input id="apiUrl" placeholder="http://127.0.0.1:8200" />
+      <label>Vault access token</label>
+      <input id="token" type="password" placeholder="Node 签发的 Vault token" />
+      <label>Master password</label>
+      <input id="masterPassword" type="password" placeholder="本地派生密钥，不会上传" />
+      <div class="row">
+        <button id="saveSettings" class="secondary">保存设置</button>
+        <button id="unlock">解锁保险库</button>
+      </div>
+      <div class="card">
+        <div class="row">
+          <input id="vaultId" placeholder="vaultId" />
+          <button id="createVault" class="secondary">新建</button>
+        </div>
+        <div class="row">
+          <input id="origin" placeholder="https://example.com" />
+          <input id="username" placeholder="用户名" />
+        </div>
+        <input id="password" type="password" placeholder="密码" />
+        <div class="row">
+          <button id="saveLogin">保存登录</button>
+          <button id="refresh" class="secondary">刷新列表</button>
+        </div>
+      </div>
+      <div id="status"></div>
+      <div id="items" class="card"></div>
+    </main>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
